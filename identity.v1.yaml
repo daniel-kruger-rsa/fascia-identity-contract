@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Fascia Identity
-  version: 0.8.0
+  version: 0.9.0
   description: |
     Community keys and revocation lists for verifiers, a verify endpoint for hosts, audit
     entries from rail services, and the Community Register module's Phase 1 slice.
@@ -138,6 +138,20 @@ components:
           type: array
           description: The community's home area, if it named one. Added in 0.7.0.
           items: { $ref: "#/components/schemas/HomeArea" }
+        ring_3:
+          type: object
+          nullable: true
+          description: |
+            Whether ring 3 is open: members may publish to anyone with a Fascia passport (fascia-design
+            decision 19). Null until the community first sets it, which means closed. Carries the
+            signature that set it, so a verifier can check it against `key`. A suspended community's
+            ring 3 counts as closed whatever this says. Added in 0.9.0.
+          required: [open, at, key, sig]
+          properties:
+            open: { type: boolean }
+            at: { type: integer }
+            key: { type: string, description: "The did:key that signed it: the community's active key at the time." }
+            sig: { type: string, description: "base64url signature over the canonical `{ community_id, ring_3: open, at }`." }
         updated_at: { type: integer }
     HomeArea:
       type: object
@@ -643,6 +657,40 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "422": { description: "`optin_invalid`.", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
 
+  /v1/register/communities/{id}/ring-3:
+    put:
+      operationId: setRing3
+      tags: [Community Register]
+      summary: Open or close ring 3 for the community
+      description: |
+        Ring 3 lets members publish to anyone with a Fascia passport (fascia-design decision 19).
+        It is closed until the Community Agent opens it, signing with the community's active key
+        over the canonical `{ community_id, ring_3, at }`, where `ring_3` is the `open` sent. `at`
+        must be within ten minutes of now and later than the setting it replaces, so an older
+        signed setting cannot undo a newer one. A suspended community may close ring 3 but not open
+        it. A dark community never opens it. Services read it from `getKeys` (`ring_3`), and
+        `ring3Open` in `@fascia/dcp-verify` 0.4.0 decides it. Added in 0.9.0.
+      security: [{ hostKey: [] }]
+      parameters: [{ $ref: "#/components/parameters/communityId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [open, at, sig]
+              properties:
+                open: { type: boolean }
+                at: { type: integer }
+                sig: { type: string }
+      responses:
+        "200": { description: Set. The body carries `community_id` and the new `ring_3`. }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { description: "`community_suspended`: a suspended community cannot open ring 3.", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { description: "`ring_3_stale`: a setting with the same or a later `at` is already in place.", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "422": { description: "`ring_3_invalid`: `at` is not fresh, or `sig` is not the active key's.", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
 
   /v1/register/communities/{id}/areas:
     put:

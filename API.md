@@ -229,6 +229,31 @@ the communities above it, nearest first, stopping below a suspended one. The key
 `parent` and `listing_optins`. A listing opened at an ancestor reaches a member only if the
 member's community opted in to that ancestor; `listingReaches` in `@fascia/dcp-verify` decides it.
 
+**Rings.** Every service that publishes something to members (listings, campaigns, events) uses
+one ring definition (fascia-design decision 19), and `@fascia/dcp-verify` 0.2.0 carries it:
+
+| Ring | Who it reaches |
+| --- | --- |
+| 1 | Members of the item's community |
+| 2 | Ring 1; members of communities below it that opted in to its listings; members of up to three other communities its publisher belongs to and named |
+| 3 | Ring 2; any holder of a valid membership card, where a steward has opened ring 3 for the community; never a dark community |
+
+`reachOf(registry, identity)` turns a verified request into what its cards reach (`own`, `above`,
+`carded`). `reaches(reach, { community_id, ring, named }, { ring3Open })` returns the ring an item
+reaches the viewer through, or 0. `publishProblem(identity, { communityId, ring, named })` checks a
+publisher's choice: a ring of 1 to 3, names only at ring 2 or 3, at most `MAX_NAMED_COMMUNITIES`,
+none repeated, not the item's own, and a card presented for each. Geography narrows a ring and is
+the service's to apply.
+
+**Opening ring 3** (0.9.0). Ring 3 is closed until the Community Agent opens it:
+`PUT /v1/register/communities/{id}/ring-3` with `{ open, at, sig }`, signed by the active key over
+`{ community_id, ring_3, at }`. A later `at` replaces an earlier one (`409 ring_3_stale` otherwise),
+and a suspended community may close ring 3 but not open it. The keys response carries
+`ring_3: { open, at, key, sig }`, or null when never set. `ring3Open(registry, id)` in
+`@fascia/dcp-verify` 0.4.0 answers true only for an active community whose latest setting is open;
+a service passes it to `reaches` as `ring3Open`. While it is false, a ring 3 item reaches what a
+ring 2 item reaches. A dark community never opens it.
+
 **Credentials.** Beside membership cards, a community issues credentials of any type, in three
 families: badges, following Open Badges 3.0; ratings; and ID credentials, lined up with the EU's
 person identification data and ISO mobile documents. A credential schema names its `family` and
