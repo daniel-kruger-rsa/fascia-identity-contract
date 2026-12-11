@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Fascia Identity
-  version: 0.7.0
+  version: 0.8.0
   description: |
     Community keys and revocation lists for verifiers, a verify endpoint for hosts, audit
     entries from rail services, and the Community Register module's Phase 1 slice.
@@ -29,7 +29,9 @@ info:
     is `404 not_found`, with or without a key.
 
     **The presentation** a member's device attaches to a request to any Fascia service is the
-    `Fascia-Presentation` header: `v1.<canonical JSON>.<signature>.<claims>`, each part base64url.
+    `Fascia-Presentation` header: `v1.<canonical JSON>.<signature>.<claims>`, each part base64url,
+    and since 0.8.0 an optional fifth part, `.<disclosures>`, carrying the details the member
+    chose to show from its credentials.
     Its format and the nine checks run on it are in `schemas/presentation.json` and the test
     vectors in `vectors/`.
   license:
@@ -219,6 +221,13 @@ components:
                   schema_hash: { type: string, description: The schema document the issuer published. }
                   policy_hash: { type: string, nullable: true, description: The policy profile a computed credential was produced under. }
                   claims: { type: object, additionalProperties: true, description: What the credential says. }
+                  revealed:
+                    type: object
+                    additionalProperties: true
+                    description: |
+                      The details of a selectively disclosed credential the member chose to show
+                      in this presentation, each checked against the digests the issuer signed.
+                      Empty when none were shown. Added in 0.8.0.
                   claim_ids: { type: array, items: { type: string } }
                   expires_at: { type: integer }
                   within: { type: array, items: { type: string, format: uuid } }

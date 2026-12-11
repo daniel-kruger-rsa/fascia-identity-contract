@@ -36,7 +36,7 @@ A member's phone attaches a presentation to every request it makes to a Fascia s
 any request to its host that the host wants to verify. It is one header:
 
 ```
-Fascia-Presentation: v1.<canonical JSON>.<signature>.<claims>
+Fascia-Presentation: v1.<canonical JSON>.<signature>.<claims>[.<disclosures>]
 ```
 
 Each part is base64url without padding.
@@ -46,6 +46,7 @@ Each part is base64url without padding.
 | Canonical JSON | `{ v, aud, method, path, body_sha256, iat, nonce, key, claims_sha256 }` in RFC 8785 form. See `schemas/presentation.json` |
 | Signature | By the phone's device key (`key`, a `did:key`) over the canonical JSON's bytes. Ed25519, or ECDSA P-256 as raw `r‖s` with low `s` |
 | Claims | One DAG-CBOR array of chains; each chain an array of UCAN 1.0 delegations (`ucan/dlg@1.0.0`), root first. `claims_sha256` in the JSON is the SHA-256 of these bytes |
+| Disclosures | Optional (0.8.0). The details the member chose to show from selectively disclosed credentials: a DAG-CBOR array of disclosures, each base64url(JSON `[salt, name, value]`). `disclosures_sha256` in the JSON is the SHA-256 of these bytes, and is there exactly when this part is. A verifier accepts a disclosure only if its SHA-256 is among the `sd` digests of a credential presented alongside |
 
 The header is at most 8,192 bytes and carries at most four chains. `aud` names the service the
 request is for, so a presentation made for one service is refused by every other. `nonce` makes
@@ -269,6 +270,17 @@ Places call. Places is told only the area, its country and its generation.
 is that area or lies under it, with the areas that matched; add `generation` to keep to one pack.
 Community names are not in the register, so a host shows the names it knows. A home area never
 makes anyone a member and does not change rings: it only helps people find a community.
+
+**Resident credentials.** A community can vouch that a member lives in an area with a credential
+of type `fascia.resident/1`, whose schema the KRC publishes (a badge). Its claims are `area_id`,
+`generation`, `level` (`ADM1` to `ADM4`, `MP` or `SP`, never a structure), `ancestors` (copied
+from Places when issued) and `basis` (`known_to_steward`, `visit` or `document`). Issue it for 12
+months, ring 2 by default. A receiver that passes `withinIssuerHome: true` to `acceptCredential`
+accepts it only when one of the issuer's home areas is the credential's area or one of its
+ancestors, in the same generation: so a community vouches only inside its own home area, and one
+with no home area cannot vouch at all. The refusals are `outside_issuer_home` and `area_missing`.
+Ask for the coarsest level that does the job. The self-issued `locality` claim stays: it is the
+member's own word, and a resident credential is a community's.
 
 ## Errors
 
