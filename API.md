@@ -77,7 +77,8 @@ UCAN lets any holder pass on what it holds. These rules sit on top of UCAN's own
 - Every link names the same community.
 - Only the community's agent, or a steward under an `issuer` link, may name a different `dcp_id` from the link above. Everyone else's delegations carry their own.
 - A membership chain is: an optional `issuer`, one `membership`, an optional `device`, an optional `session`. Four links at most.
-- Ring and role never widen down a chain.
+- Ring and role never widen down a chain. `sender` ranks with `member`.
+- Only the community's agent names a `steward` or a `sender`: either role appears only on a chain's first link. A `sender` may ask for a send grant and nothing else (0.10.0).
 
 The seven claim types and their fields are in `schemas/claim-meta.json`.
 
@@ -254,6 +255,16 @@ and a suspended community may close ring 3 but not open it. The keys response ca
 a service passes it to `reaches` as `ring3Open`. While it is false, a ring 3 item reaches what a
 ring 2 item reaches. A dark community never opens it.
 
+**The publishing policy** (0.11.0). The member picks the reach; the community's policy caps it.
+`PUT /v1/register/communities/{id}/policy` with `{ max_ring, review_from, at, sig }`, signed by the
+active key over `{ community_id, policy: { max_ring, review_from }, at }`. `max_ring` (1 to 3) is the
+highest ring a member may publish at; `review_from` (2, 3 or null) the ring from which a steward
+reviews a member's item before anyone else sees it, never above `max_ring`. A later `at` replaces
+an earlier one (`409 policy_stale`). The keys response carries `policy: { max_ring, review_from,
+at, key, sig }`, or null for the default (`max_ring` 3, no review). It binds members only.
+`communityPolicy(registry, id)`, `policyProblem(policy, { ring, steward })` (code `ring_capped`) and
+`reviewNeeded(policy, { ring, steward })` in `@fascia/dcp-verify` 0.6.0 apply it.
+
 **Credentials.** Beside membership cards, a community issues credentials of any type, in three
 families: badges, following Open Badges 3.0; ratings; and ID credentials, lined up with the EU's
 person identification data and ISO mobile documents. A credential schema names its `family` and
@@ -349,7 +360,7 @@ member's own word, and a resident credential is a community's.
 
 ## Conformance vectors
 
-`vectors/` holds 47 cases: 8 that must pass and 39 that must fail with the named code and rule.
+`vectors/` holds 49 cases: 9 that must pass and 40 that must fail with the named code and rule.
 They are deterministic: fixed keys, fixed nonces, a fixed clock. A verifier that gives the expected
 result for every step of every file conforms.
 

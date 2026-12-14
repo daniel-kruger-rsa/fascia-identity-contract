@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Fascia Identity
-  version: 0.9.0
+  version: 0.11.0
   description: |
     Community keys and revocation lists for verifiers, a verify endpoint for hosts, audit
     entries from rail services, and the Community Register module's Phase 1 slice.
@@ -152,6 +152,23 @@ components:
             at: { type: integer }
             key: { type: string, description: "The did:key that signed it: the community's active key at the time." }
             sig: { type: string, description: "base64url signature over the canonical `{ community_id, ring_3: open, at }`." }
+        policy:
+          type: object
+          nullable: true
+          description: |
+            The community's publishing policy (fascia-design decision 19: the member picks the
+            reach, the community's policy caps it). `max_ring` is the highest ring a member may
+            publish at; `review_from` is the ring from which a steward reviews a member's item before
+            anyone else sees it, or null for none. Null until the community first sets it, which
+            means the default: `max_ring` 3 and no review. It binds members only; a steward
+            publishing for the community is bound by `ring_3`. Added in 0.11.0.
+          required: [max_ring, review_from, at, key, sig]
+          properties:
+            max_ring: { type: integer, enum: [1, 2, 3] }
+            review_from: { type: integer, enum: [2, 3], nullable: true }
+            at: { type: integer }
+            key: { type: string, description: "The did:key that signed it: the community's active key at the time." }
+            sig: { type: string, description: "base64url signature over the canonical `{ community_id, policy: { max_ring, review_from }, at }`." }
         updated_at: { type: integer }
     HomeArea:
       type: object
@@ -212,7 +229,12 @@ components:
                 required: [community_id, role, ring, claim_ids, expires_at, via]
                 properties:
                   community_id: { type: string, format: uuid }
-                  role: { type: string, enum: [member, steward, agent] }
+                  role:
+                    type: string
+                    enum: [member, sender, steward, agent]
+                    description: |
+                      `sender` (0.10.0) may ask for a send grant and nothing else. Only the
+                      Community Agent names one, and it ranks with `member`.
                   ring: { type: integer, enum: [1, 2, 3] }
                   claim_ids: { type: array, items: { type: string } }
                   expires_at: { type: integer }
@@ -691,6 +713,42 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "409": { description: "`ring_3_stale`: a setting with the same or a later `at` is already in place.", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "422": { description: "`ring_3_invalid`: `at` is not fresh, or `sig` is not the active key's.", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  /v1/register/communities/{id}/policy:
+    put:
+      operationId: setPolicy
+      tags: [Community Register]
+      summary: Set the community's publishing policy
+      description: |
+        The member picks the reach; the community's policy caps it (fascia-design decision 19).
+        `max_ring` is the highest ring a member may publish at, and `review_from` the ring from
+        which a steward reviews a member's item before anyone else sees it (null: no review; it
+        cannot be above `max_ring`). The Community Agent signs the canonical
+        `{ community_id, policy: { max_ring, review_from }, at }` with the active key. `at` must be
+        within ten minutes of now and later than the policy it replaces. A dark community sets
+        `max_ring` 1. Services read it from `getKeys` (`policy`); `communityPolicy`,
+        `policyProblem` and `reviewNeeded` in `@fascia/dcp-verify` 0.6.0 apply it. Added in 0.11.0.
+      security: [{ hostKey: [] }]
+      parameters: [{ $ref: "#/components/parameters/communityId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [max_ring, at, sig]
+              properties:
+                max_ring: { type: integer, enum: [1, 2, 3] }
+                review_from: { type: integer, enum: [2, 3], nullable: true, description: "Omitted means null." }
+                at: { type: integer }
+                sig: { type: string }
+      responses:
+        "200": { description: Set. The body carries `community_id` and the new `policy`. }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { description: "`policy_stale`: a policy with the same or a later `at` is already in place.", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "422": { description: "`policy_invalid`: `review_from` is above `max_ring`, `at` is not fresh, or `sig` is not the active key's.", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
 
   /v1/register/communities/{id}/areas:
     put:

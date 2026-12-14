@@ -36,9 +36,11 @@
     "role": {
       "enum": [
         "member",
+        "sender",
         "steward",
         "agent"
-      ]
+      ],
+      "description": "On a membership card. sender (added in 0.10.0) may ask for a send grant and nothing else; only the Community Agent names a sender or a steward, and a sender ranks with member."
     },
     "ring": {
       "enum": [
