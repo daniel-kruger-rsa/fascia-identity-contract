@@ -203,12 +203,13 @@ end, and deletes the row after 90 days.
 ### The register
 
 ```
-POST /v1/register/communities                       (operator key)
+POST /v1/register/communities                       (operator key, or host key with an approval)
 POST /v1/register/communities/{id}/status           (operator key)
 POST /v1/register/communities/{id}/keys/handover    (host key)
 POST /v1/register/communities/{id}/parent           (host key)
 POST /v1/register/communities/{id}/parent/end       (host key)
 PUT  /v1/register/communities/{id}/listing-optins   (host key)
+PUT  /v1/register/communities/{id}/approval-right   (operator key or host key)
 PUT  /v1/register/communities/{id}/documents        (host key)
 PUT  /v1/register/communities/{id}/areas            (host key)
 GET  /v1/identity/communities?within={area_id}      (public)
@@ -223,7 +224,30 @@ old key becomes `retiring` for 180 days.
 **Hierarchies.** A community may sit under one parent: a federation, its regions and their local
 chapters, for example. Both Community Agents sign `{ child, parent, at }`;
 either side ends the link by signing `{ child, parent, at, end: true }`. A tree is at most five
-levels deep and has no loops. A parent never admits members into a child.
+levels deep and has no loops. A parent never admits members into a child. A link may carry
+`basis`, how the parent was chosen (`area`, `address`, `name` or `leader`, fascia-design
+decision 39); both sides then sign `{ child, parent, at, basis }`.
+
+**Registration approved by an ancestor** (0.12.0, fascia-design decision 37). The KRC grants a
+community the right to approve registrations below it:
+`PUT /v1/register/communities/{id}/approval-right` with `{}` under the operator key, or
+`{ end: true }` to withdraw it. A holder that may pass it on gives it to a community directly
+below, with its active key signing `{ community_id, parent, may_pass, at }`, and withdraws it
+signing `{ community_id, parent, at, end: true }`. Withdrawing a right withdraws everything
+passed on from it; a passed right ends with the link it rests on, and is paused while any
+community in its chain is suspended. Registrations already approved stay.
+
+The approver then files a registration under a host key: `POST /v1/register/communities` with
+`{ name, first_key, parent, proof, approval: { approver, at, basis?, sig } }`. The new
+community's first key signs `{ name, first_key, parent }`; the approver's active key signs
+`{ name, first_key, parent, approver, at }`, with `basis` when given. The parent is the approver
+or a community below it. The answer is `201 { community_id, parent }`. Refusals:
+`403 approval_not_permitted` (no right, or paused), `422 approval_invalid`,
+`422 hierarchy_invalid`, `409 key_in_use`.
+
+The keys response carries `parent_link: { approver, basis }`, `approval_right: { granted_by,
+may_pass, at, in_force }` and `placed_below`: communities that an approver higher up placed
+directly under this one, which it never signed for. Its custodian may end any of those links.
 
 A member holds one card, from their own community. `/verify` adds `within` to each membership:
 the communities above it, nearest first, stopping below a suspended one. The keys response carries
@@ -341,6 +365,8 @@ member's own word, and a resident credential is a community's.
 | `revocation_malformed`, `revocation_signer_invalid`, `revocation_seq_stale`, `revocation_not_superset` | 400, 403, 409, 422 | A revocation list was refused; see the contract |
 | `link_invalid`, `hierarchy_invalid`, `optin_invalid` | 422 | A parent link or opt-in was refused: a signature or time is wrong, the tree would loop or exceed five levels, or an id is not an ancestor |
 | `link_unknown` | 404 | The community is not linked to that parent |
+| `approval_invalid`, `approval_not_permitted` | 422, 403 | A registration approved by an ancestor was refused: the approver's signature or time is wrong, or it holds no right to approve, or the right is paused |
+| `right_invalid`, `right_stale`, `right_unknown` | 422, 409, 404 | Passing or withdrawing the right to approve was refused: a signature or time is wrong, the community is not directly below, a newer setting is in place, or there is no such right |
 | `document_malformed`, `document_invalid` | 400, 422 | A document was refused: wrong shape, a fraction, over 16 KB, or not signed by the community's active key |
 | `document_unknown` | 404 | No such document |
 | `key_in_use` | 409 | That key already belongs to a community (`community_ids` names it); a key belongs to one community only |

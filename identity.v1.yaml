@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Fascia Identity
-  version: 0.11.0
+  version: 0.12.0
   description: |
     Community keys and revocation lists for verifiers, a verify endpoint for hosts, audit
     entries from rail services, and the Community Register module's Phase 1 slice.
@@ -169,6 +169,47 @@ components:
             at: { type: integer }
             key: { type: string, description: "The did:key that signed it: the community's active key at the time." }
             sig: { type: string, description: "base64url signature over the canonical `{ community_id, policy: { max_ring, review_from }, at }`." }
+        parent_link:
+          type: object
+          nullable: true
+          description: |
+            How the link to `parent` was made, or null with no parent. `approver` is the community
+            that approved this one's registration (fascia-design decision 37), or null for a link
+            both communities signed. `basis` is how the parent was chosen, as the signers stated it
+            (fascia-design decision 39), or null. Added in 0.12.0.
+          required: [approver, basis]
+          properties:
+            approver: { type: string, format: uuid, nullable: true }
+            basis: { type: string, enum: [area, address, name, leader], nullable: true }
+        placed_below:
+          type: array
+          description: |
+            Communities that an approver higher up placed directly below this one, so this one
+            never signed for them: at most 500, oldest first. Its Community Agent can end any of
+            these links (`endParent`). Added in 0.12.0.
+          items:
+            type: object
+            required: [community_id, approver, basis, at]
+            properties:
+              community_id: { type: string, format: uuid }
+              approver: { type: string, format: uuid }
+              basis: { type: string, enum: [area, address, name, leader], nullable: true }
+              at: { type: integer }
+        approval_right:
+          type: object
+          nullable: true
+          description: |
+            The right to approve registrations below this community (fascia-design decision 37), or
+            null. `granted_by` is null for a right the KRC granted, or the parent that passed it.
+            `may_pass` says whether this community may pass it to a community directly below it;
+            a right from the KRC always may. `in_force` is false while the right is paused: a
+            community in its chain is suspended. Added in 0.12.0.
+          required: [granted_by, may_pass, at, in_force]
+          properties:
+            granted_by: { type: string, format: uuid, nullable: true }
+            may_pass: { type: boolean }
+            at: { type: integer }
+            in_force: { type: boolean }
         updated_at: { type: integer }
     HomeArea:
       type: object
@@ -514,8 +555,19 @@ paths:
       operationId: createCommunity
       tags: [Community Register]
       summary: Create a community with its first key
-      description: Who may ask for a community, and on what evidence, is open. Until it is settled the operator key is the whole control.
-      security: [{ operatorKey: [] }]
+      description: |
+        Two ways in. With the operator key, the KRC files the registration: `{ name, first_key,
+        proof }`, proof signed over the canonical `{ name, first_key }`.
+
+        With a host key, a community that holds the right to approve (`setApprovalRight`) files it
+        for a community below it (fascia-design decision 37): `{ name, first_key, parent, proof,
+        approval }`. The new community signs the canonical `{ name, first_key, parent }` with
+        first_key; the approver's active key signs the canonical `{ name, first_key, parent,
+        approver, at }`, with `basis` when given. The parent is the approver or a community below
+        it, both active, and the new community sits directly under the parent, at most five levels
+        down. The register creates the community and its link in one step; the parent's custodian
+        sees it in `placed_below` and may end the link. Added in 0.12.0.
+      security: [{ operatorKey: [] }, { hostKey: [] }]
       requestBody:
         required: true
         content:
@@ -526,7 +578,17 @@ paths:
               properties:
                 name: { type: string, maxLength: 200 }
                 first_key: { type: string, description: "The Community Agent's did:key." }
-                proof: { type: string, description: "base64url signature by first_key over the canonical { name, first_key }." }
+                parent: { type: string, format: uuid, description: "With a host key, required: the community the new one sits under." }
+                proof: { type: string, description: "base64url signature by first_key over the canonical { name, first_key }, or { name, first_key, parent } with a host key." }
+                approval:
+                  type: object
+                  description: With a host key, required.
+                  required: [approver, at, sig]
+                  properties:
+                    approver: { type: string, format: uuid, description: The community that approves; it holds the right to approve. }
+                    at: { type: integer, description: Within ten minutes of the server's time. }
+                    basis: { type: string, enum: [area, address, name, leader], description: "How the parent was chosen (fascia-design decision 39)." }
+                    sig: { type: string, description: "base64url signature by the approver's active key over the canonical { name, first_key, parent, approver, at }, with basis when given." }
       responses:
         "201":
           description: Created.
@@ -536,10 +598,13 @@ paths:
                 type: object
                 properties:
                   community_id: { type: string, format: uuid }
+                  parent: { type: string, format: uuid, description: With a host key. }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
+        "403": { description: "`approval_not_permitted`: the approver holds no right to approve, or it is paused.", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "404": { description: "`community_unknown`: the approver or the parent.", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "409": { description: "`key_in_use`: first_key already belongs to a community, named in `community_ids`. A key belongs to one community only, so repeating a registration is refused rather than creating a second community.", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
-        "422": { description: "`proof_invalid`.", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "422": { description: "`proof_invalid`; with a host key also `approval_invalid` (`at` not fresh, or `sig` not the approver's active key) or `hierarchy_invalid` (the parent is not the approver or below it, one of them is suspended, or the tree would pass five levels).", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
 
   /v1/register/communities/{id}/status:
     post:
@@ -614,6 +679,7 @@ paths:
               properties:
                 parent: { type: string, format: uuid }
                 at: { type: integer, description: Within ten minutes of the server's time. }
+                basis: { type: string, enum: [area, address, name, leader], description: "How the parent was chosen (fascia-design decision 39). When given, both sign `{ child, parent, at, basis }`. Added in 0.12.0." }
                 child_sig: { type: string, description: "base64url signature by the child's active key." }
                 parent_sig: { type: string, description: "base64url signature by the parent's active key." }
       responses:
@@ -749,6 +815,48 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "409": { description: "`policy_stale`: a policy with the same or a later `at` is already in place.", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "422": { description: "`policy_invalid`: `review_from` is above `max_ring`, `at` is not fresh, or `sig` is not the active key's.", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  /v1/register/communities/{id}/approval-right:
+    put:
+      operationId: setApprovalRight
+      tags: [Community Register]
+      summary: Grant, pass on or withdraw the right to approve registrations
+      description: |
+        The right to approve registrations below a community (fascia-design decision 37). With the
+        operator key, the KRC grants it (`{}`) or withdraws it at any level (`{ end: true }`); a
+        right from the KRC may always be passed on, and replaces a passed one.
+
+        With a host key, the parent of the community in the path passes on the right it holds, if
+        it may pass it: `{ parent, may_pass, at, sig }`, its active key signing the canonical
+        `{ community_id, parent, may_pass, at }`. It withdraws what it passed with `{ parent, at,
+        end: true, sig }`, signing `{ community_id, parent, at, end: true }`. A right passes only to a
+        community directly below. `at` must be fresh and later than the last setting.
+
+        Withdrawing a right withdraws every right passed on from it. A passed right ends when the
+        link it rests on ends or changes, and is paused (`in_force` false) while a community in its
+        chain is suspended. Registrations already approved stay. Added in 0.12.0.
+      security: [{ operatorKey: [] }, { hostKey: [] }]
+      parameters: [{ $ref: "#/components/parameters/communityId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                parent: { type: string, format: uuid }
+                may_pass: { type: boolean }
+                at: { type: integer }
+                end: { type: boolean, enum: [true] }
+                sig: { type: string }
+      responses:
+        "200": { description: Set. The body carries `community_id` and the new `approval_right` (null once withdrawn). }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { description: "`approval_not_permitted`: the parent holds no right it may pass on, or it is paused.", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "404": { description: "`community_unknown`, or `right_unknown`: there is no such right to withdraw.", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "`right_stale`: a setting with the same or a later `at` is already in place.", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "422": { description: "`right_invalid`: `at` is not fresh, `sig` is not the parent's active key, the community is not directly below the parent, or it already holds the right from the KRC.", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
 
   /v1/register/communities/{id}/areas:
     put:
